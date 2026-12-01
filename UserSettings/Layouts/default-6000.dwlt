@@ -330,7 +330,7 @@ MonoBehaviour:
   m_Pos:
     serializedVersion: 2
     x: 0
-    y: 635
+    y: 580
     width: 1384
     height: 359
   m_SerializedDataModeController:
@@ -389,7 +389,6 @@ MonoBehaviour:
     - m_rawData: 1099511654518
     - m_rawData: 1099511654519
     - m_rawData: 1099511654520
-    - m_rawData: 1099511654962
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -516,8 +515,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Inspector\u200B"
   m_Pos:
     serializedVersion: 2
-    x: 1385
-    y: 79
+    x: 1386
+    y: 24
     width: 534
     height: 915
   m_SerializedDataModeController:
@@ -1191,8 +1190,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Game\u200B"
   m_Pos:
     serializedVersion: 2
-    x: 820
-    y: 79
+    x: 821
+    y: 24
     width: 563
     height: 530
   m_SerializedDataModeController:
@@ -1337,7 +1336,7 @@ MonoBehaviour:
   m_Pos:
     serializedVersion: 2
     x: 0
-    y: 43
+    y: 0
     width: 1920
     height: 36
   m_SerializedDataModeController:
@@ -1619,7 +1618,7 @@ MonoBehaviour:
   m_Pos:
     serializedVersion: 2
     x: 0
-    y: 79
+    y: 24
     width: 237
     height: 530
   m_SerializedDataModeController:
@@ -1699,8 +1698,8 @@ MonoBehaviour:
     m_TextWithWhitespace: "Animator\u200B"
   m_Pos:
     serializedVersion: 2
-    x: 238
-    y: 79
+    x: 239
+    y: 24
     width: 580
     height: 530
   m_SerializedDataModeController:
