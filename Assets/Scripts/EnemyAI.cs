@@ -44,15 +44,21 @@ private EnemyState currentState;
     // 永久停战开关：打开后不会自行恢复战斗。
     private bool stopped;
 
+    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+    private static readonly int AttackHash = Animator.StringToHash("Attack");
+
     // 出生先找齐组件并订阅死亡通知；导航停车距离略小于攻击距离，确保走进攻击范围。
     protected virtual void Awake()
-
     {
         if (attackClip != null)
         {
-            attackInterval=attackClip.length;
+            attackInterval = attackClip.length;
         }
-        currentState=EnemyState.Chase;
+        currentState = EnemyState.Chase;
+        if (enemyAnimator == null)
+        {
+            enemyAnimator = GetComponentInChildren<Animator>();
+        }
         health = GetComponent<Health>();
         agent = GetComponent<NavMeshAgent>();
         health.OnDeath.AddListener(Die);
@@ -121,9 +127,10 @@ private EnemyState currentState;
         if (delta.sqrMagnitude > attackRange * attackRange)
         {
             agent.isStopped = false;
-            currentState=EnemyState.Chase;
+            currentState = EnemyState.Chase;
 
             agent.SetDestination(player.transform.position);
+            UpdateAnimatorSpeed();
             return;
         }
         // 近身后先刹车，再面对玩家；这是暂时停车，玩家跑远后还能继续追。
@@ -140,15 +147,11 @@ private EnemyState currentState;
             return;
         }
         nextAttackTime = Time.time + attackInterval;
-        currentState=EnemyState.Windup;
+        currentState = EnemyState.Windup;
         if (enemyAnimator != null)
-{
-    enemyAnimator.SetTrigger("Attack");
-}
-        if (enemyAnimator != null)
-{
-    enemyAnimator.SetTrigger("Attack");
-}
+        {
+            enemyAnimator.SetTrigger(AttackHash);
+        }
         if (attackWarning != null)
 {
     attackWarning.SetActive(true);
@@ -182,6 +185,18 @@ private EnemyState currentState;
             agent.ResetPath();
             agent.velocity = Vector3.zero;
         }
+        UpdateAnimatorSpeed();
+    }
+
+    // 同步导航移动速度到动画控制器，驱动待机/跑步切换。
+    private void UpdateAnimatorSpeed()
+    {
+        if (enemyAnimator == null)
+        {
+            return;
+        }
+        float speed = agent.enabled && !agent.isStopped ? agent.velocity.magnitude : 0f;
+        enemyAnimator.SetFloat(SpeedHash, speed);
     }
 
     // 永久收工：设置停战标记，阻止后续帧继续追击或攻击。

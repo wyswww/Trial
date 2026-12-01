@@ -227,8 +227,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::RangedEnemyAI
   attackRange: 5
   attackInterval: 1
-  enemyAnimator: {fileID: 0}
-  attackClip: {fileID: 0}
+  enemyAnimator: {fileID: 7191551911649004686}
+  attackClip: {fileID: 5237015913805051347, guid: 0fc9a49af2ae30b4f90d5f5101c434e6, type: 3}
   attackDelay: 0.3
   attackWarning: {fileID: 7718689146626382097}
   attackDamage: 10
