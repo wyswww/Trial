@@ -6,33 +6,32 @@ using UnityEngine.AI;
 // 每只敌人的行动手册：裁判指定目标，导航司机负责追击，近身后定时攻击。
 public class EnemyAI : MonoBehaviour
 {
-    // 战斗三件套：攻击距离、攻击间隔、攻击伤害；实际配置以 Inspector 保存的值为准。
+    // 战斗四件套：攻击距离、攻击间隔、前摇、后摇；实际配置以 Inspector 保存的值为准。
     [SerializeField, Min(0.1f)] private float attackRange = 1.5f;
-    [SerializeField, Min(0.01f)] private float attackInterval ;
+    [SerializeField, Min(0.01f)] private float attackInterval = 1f;
     [SerializeField] private Animator enemyAnimator;
     [SerializeField] private AnimationClip attackClip;
-   // 攻击开始后，等待多久才造成伤害
-[SerializeField, Min(0f)] private float attackDelay = 0.3f;
-[SerializeField] private GameObject attackWarning;
+    // 攻击开始后，等待多久才造成伤害
+    [SerializeField, Min(0f)] private float attackDelay = 0.3f;
+    // 攻击出手后的硬直恢复时间
+    [SerializeField, Min(0f)] private float recoveryDuration = 0.4f;
+    // 环境遮挡层（默认 Environment），用于近战/远程视线检测
+    [SerializeField] private LayerMask obstacleLayers;
+    [SerializeField] private GameObject attackWarning;
+    [SerializeField, Min(1)] private int attackDamage = 10;
 
-// 本次攻击预计命中的时间
-private float attackHitTime;
+    protected enum EnemyState
+    {
+        Chase,     // 追击
+        Windup,    // 攻击前摇
+        Attack,    // 攻击
+        Recovery,  // 攻击后恢复
+        Dead       // 死亡
+    }
 
-// 是否正在等待攻击命中
-private bool attacking;
-     [SerializeField, Min(1)] private int attackDamage = 10;
-    // 记住自己的血条、玩家血条、导航司机和负责统计生死的裁判。
-    // protected 允许远程子类复用血条和目标；private 字段只由当前基类使用。
-   
-   private enum EnemyState
-{
-    Chase,     // 追击
-    Windup,    // 攻击前摇
-    Attack,    // 攻击
-    Recovery,  // 攻击后恢复
-    Dead       // 死亡
-}
-private EnemyState currentState;
+    private EnemyState currentState;
+    // 当前状态剩余倒计时（受 Time.timeScale 影响，暂停时自动冻结）
+    private float stateTimer;
 
     protected Health health;
     
@@ -50,11 +49,11 @@ private EnemyState currentState;
     // 出生先找齐组件并订阅死亡通知；导航停车距离略小于攻击距离，确保走进攻击范围。
     protected virtual void Awake()
     {
-        if (attackClip != null)
-        {
-            attackInterval = attackClip.length;
-        }
         currentState = EnemyState.Chase;
+        if (obstacleLayers.value == 0)
+        {
+            obstacleLayers = LayerMask.GetMask("Environment");
+        }
         if (enemyAnimator == null)
         {
             enemyAnimator = GetComponentInChildren<Animator>();
@@ -63,10 +62,7 @@ private EnemyState currentState;
         agent = GetComponent<NavMeshAgent>();
         health.OnDeath.AddListener(Die);
         agent.stoppingDistance = Mathf.Max(0f, attackRange - 0.1f);
-        if (attackWarning != null)
-{
-    attackWarning.SetActive(false);
-}
+        SetAttackWarningActive(false);
     }
 
     // Only the spawning manager supplies scene references.
@@ -100,77 +96,108 @@ private EnemyState currentState;
         // 像俯视地图一样只比较水平距离，忽略模型中心的高度差。
         Vector3 delta = player.transform.position - transform.position;
         delta.y = 0f;
-        if (attacking)
-{
-    // 前摇期间站在原地
-    StopAgent();
+        bool inRange = delta.sqrMagnitude <= attackRange * attackRange;
 
-    if (Time.time >= attackHitTime)
-    {
-        attacking = false;
-                if (attackWarning != null)
+        switch (currentState)
+        {
+            case EnemyState.Chase:
+                if (!inRange || !CanAttackTarget())
                 {
-                    attackWarning.SetActive(false);
+                    agent.isStopped = false;
+                    agent.SetDestination(player.transform.position);
+                    UpdateAnimatorSpeed();
+                    break;
                 }
 
-        // 命中时再检查玩家是否还在攻击范围内
-        if (delta.sqrMagnitude <= attackRange * attackRange)
+                // 近身后先刹车，再面对玩家；冷却未到则等待。
+                StopAgent();
+                if (delta.sqrMagnitude > 0.001f)
+                {
+                    transform.rotation = Quaternion.LookRotation(delta);
+                }
+                if (Time.time < nextAttackTime)
+                {
+                    break;
+                }
+
+                nextAttackTime = Time.time + attackInterval;
+                if (enemyAnimator != null)
+                {
+                    enemyAnimator.SetTrigger(AttackHash);
+                }
+
+                if (attackDelay <= 0f)
+                {
+                    ExecuteAttackIfValid(inRange);
+                    EnterRecovery();
+                }
+                else
+                {
+                    currentState = EnemyState.Windup;
+                    stateTimer = attackDelay;
+                    SetAttackWarningActive(true);
+                }
+                break;
+
+            case EnemyState.Windup:
+                StopAgent();
+                stateTimer -= Time.deltaTime;
+                if (stateTimer <= 0f)
+                {
+                    SetAttackWarningActive(false);
+                    currentState = EnemyState.Attack;
+                    ExecuteAttackIfValid(inRange);
+                    EnterRecovery();
+                }
+                break;
+
+            case EnemyState.Recovery:
+                StopAgent();
+                stateTimer -= Time.deltaTime;
+                if (stateTimer <= 0f)
+                {
+                    currentState = EnemyState.Chase;
+                }
+                break;
+
+            case EnemyState.Attack:
+            case EnemyState.Dead:
+                StopAgent();
+                break;
+        }
+    }
+
+    // 出手瞬间再次校验：目标仍存活、仍在射程内且无墙体遮挡才造成伤害或发射。
+    private void ExecuteAttackIfValid(bool inRange)
+    {
+        if (player != null && !player.IsDead && inRange && HasLineOfSight())
         {
             PerformAttack();
         }
     }
 
-    // 正在攻击时，先不执行后面的追击和开始攻击逻辑
-    return;
-}
-        // 用距离平方比较省去开平方；超出范围就更新目的地，让导航系统负责寻路。
-        if (delta.sqrMagnitude > attackRange * attackRange)
-        {
-            agent.isStopped = false;
-            currentState = EnemyState.Chase;
+    private void EnterRecovery()
+    {
+        currentState = EnemyState.Recovery;
+        stateTimer = recoveryDuration;
+    }
 
-            agent.SetDestination(player.transform.position);
-            UpdateAnimatorSpeed();
-            return;
-        }
-        // 近身后先刹车，再面对玩家；这是暂时停车，玩家跑远后还能继续追。
-        StopAgent();
-        
-        
-        if (delta.sqrMagnitude > 0.001f)
-        {
-            transform.rotation = Quaternion.LookRotation(delta);
-        }
-        // 看表：冷却没到就等下一帧；时间到了也只攻击一次，再预约下一次出手。
-        if (Time.time < nextAttackTime)
-        {
-            return;
-        }
-        nextAttackTime = Time.time + attackInterval;
-        currentState = EnemyState.Windup;
-        if (enemyAnimator != null)
-        {
-            enemyAnimator.SetTrigger(AttackHash);
-        }
+    // 视线遮挡检测：从胸口高度发射线段，检查是否被 Environment 层墙体阻挡。
+    protected bool HasLineOfSight()
+    {
+        Vector3 origin = transform.position + Vector3.up * 0.8f;
+        Vector3 target = player.transform.position + Vector3.up * 0.8f;
+        return !Physics.Linecast(origin, target, obstacleLayers, QueryTriggerInteraction.Ignore);
+    }
+
+    protected virtual bool CanAttackTarget() => HasLineOfSight();
+
+    private void SetAttackWarningActive(bool active)
+    {
         if (attackWarning != null)
-{
-    attackWarning.SetActive(true);
-}
-        // 零延迟立即攻击，否则等待命中时间。
-        attackHitTime = Time.time + Mathf.Max(0f, attackDelay);
-        if (attackDelay == 0f)
         {
-            if (attackWarning != null)
-{
-    attackWarning.SetActive(false);
-}
-            PerformAttack();
-
-            currentState=EnemyState.Attack;
-            currentState=EnemyState.Recovery;
+            attackWarning.SetActive(active);
         }
-        
-        else attacking = true;
     }
 
     // 可被子类替换的攻击入口：近战默认直接扣血，远程子类改为生成投射物。
@@ -203,18 +230,15 @@ private EnemyState currentState;
     public void StopCombat()
     {
         stopped = true;
-        attacking = false;
+        stateTimer = 0f;
         StopAgent();
-        if (attackWarning != null)
-        {
-            attackWarning.SetActive(false);
-        }
+        SetAttackWarningActive(false);
     }
 
     // 死亡善后：停战、关导航和碰撞、向裁判报备；整个物体由 Health 负责销毁。
     private void Die()
     {
-        currentState=EnemyState.Dead;
+        currentState = EnemyState.Dead;
         StopCombat();
         agent.enabled = false;
         foreach (Collider hitbox in GetComponentsInChildren<Collider>(true))

@@ -1662,7 +1662,7 @@ MonoBehaviour:
   - {fileID: 431671175}
   - {fileID: 1135967656}
   - {fileID: 1672111085}
-  enemyCount: 3
+  enemyCount: 4
   spawnRadius: 2
   sampleDistance: 2
   attemptsPerEnemy: 20

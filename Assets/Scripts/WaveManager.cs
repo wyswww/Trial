@@ -87,8 +87,15 @@ public class WaveManager : MonoBehaviour
                 Vector2 offset = Random.insideUnitCircle * spawnRadius;
                 candidate += new Vector3(offset.x, 0f, offset.y);
             }
-            // 找到附近导航地面，不代表检查了到玩家的完整路径。
+            // 找到附近导航地面，再检查到玩家的完整导航路径是否可达。
             if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, sampleDistance, filter))
+            {
+                noNavMesh++;
+                continue;
+            }
+            NavMeshPath path = new NavMeshPath();
+            if (!NavMesh.CalculatePath(hit.position, player.transform.position, filter, path) ||
+                path.status != NavMeshPathStatus.PathComplete)
             {
                 noNavMesh++;
                 continue;
