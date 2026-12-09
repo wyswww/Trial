@@ -24,6 +24,7 @@ public class PlayerCCMovement : MonoBehaviour
     // 按下闪避时锁定的方向，途中改变移动输入不会改变本次闪避方向。
     private Vector3 dodgeDirection;
     public bool IsDodging => dodgeRemaining > 0f;
+    public float DodgeCooldownRemaining => Mathf.Max(0f, nextDodgeTime - Time.time);
     // 攻击期间锁定水平移动；组件保持启用，输入仍会被持续记录。
     public bool IsAttackLocked { get; set; }
     private CharacterController _cc;
@@ -46,7 +47,7 @@ public class PlayerCCMovement : MonoBehaviour
     // 限制输入长度，防止斜走更快，并立即转向。
     public void OnMove(InputValue value)
     {
-        if (!isActiveAndEnabled || Time.timeScale <= 0f || (health != null && health.IsDead)) return;
+        if (!isActiveAndEnabled || (health != null && health.IsDead)) return;
         _rawInput = Vector2.ClampMagnitude(value.Get<Vector2>(), 1f);
         FaceMoveDirection();
     }

@@ -2,19 +2,19 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.SceneManagement;
+using UnityEngine.InputSystem;
 
 [DisallowMultipleComponent]
-// 竞技场裁判：只在开局刷一批敌人，清完判胜，没有下一波。
+// 管理菜单、多波战斗、强化选择和结算。
 public class WaveManager : MonoBehaviour
 {
     // 开赛资料：玩家、敌人模板、出生点。
     [SerializeField] private Health player;
     [SerializeField] private EnemyAI enemyPrefab;
-    // 可选远程模板：赋值时最后一个名额生成远程敌人；留空则全是近战。
+    // 波次包含远程敌人时需要配置远程模板。
     [SerializeField] private EnemyAI rangedEnemyPrefab;
     [SerializeField] private Transform[] spawnPoints;
     // 刷怪配置：人数、随机半径、导航采样距离与尝试次数。
-    [SerializeField, Min(1)] private int enemyCount = 3;
     [SerializeField, Min(0.1f)] private float spawnRadius = 7f;
     [SerializeField, Min(0.1f)] private float sampleDistance = 2f;
     // 每只敌人最多找多少次落点，不是敌人数量；找不到就明确显示刷怪失败。
@@ -23,6 +23,25 @@ public class WaveManager : MonoBehaviour
     private readonly HashSet<EnemyAI> alive = new HashSet<EnemyAI>();
     // 入场期间不能提前判定清场胜利。
     private bool spawning;
+    private enum Phase { Menu, Combat, Upgrade, Paused, Finished }
+    private Phase phase = Phase.Menu;
+    [System.Serializable]
+    private class WaveDefinition
+    {
+        [Min(1)] public int melee = 3;
+        [Min(0)] public int ranged;
+        [Min(0f)] public float spawnInterval = 0.5f;
+    }
+    [SerializeField] private WaveDefinition[] waves = {
+        new WaveDefinition { melee = 3, ranged = 0 },
+        new WaveDefinition { melee = 3, ranged = 1 },
+        new WaveDefinition { melee = 4, ranged = 2 }
+    };
+    private int waveIndex;
+    private bool clearPending;
+    private PlayerCombat playerCombat;
+    private PlayerCCMovement playerMovement;
+    private UpgradeMenu upgradeMenu;
     // 结算公告，null 代表尚未结束。
     private string result;
     // 比赛信号灯，外部只读。
@@ -30,38 +49,111 @@ public class WaveManager : MonoBehaviour
     // 直接从点名册读取存活人数。
     public int AliveCount => alive.Count;
 
-    // 恢复时间、检查配置、监听玩家死亡并一次生成整批敌人。
+    // 检查配置、监听玩家死亡，然后进入菜单。
     private void Start()
     {
         Time.timeScale = 1f;
-        if (player == null || enemyPrefab == null)
+        if (player == null || enemyPrefab == null || waves == null || waves.Length == 0)
         {
-            Finish("配置错误：请设置 Player 和 Enemy Prefab");
+            Finish("Configuration error: missing player, enemy, or waves.");
             return;
         }
-        // 向血条登记：玩家死亡请通知裁判。
+        playerCombat = player.GetComponent<PlayerCombat>();
+        playerMovement = player.GetComponent<PlayerCCMovement>();
         player.OnDeath.AddListener(OnPlayerDeath);
-        IsPlaying = true;
         if (player.IsDead) { OnPlayerDeath(); return; }
-        spawning = true;
-        for (int i = 0; i < enemyCount; i++)
+        SetPhase(Phase.Menu);
+    }
+
+    private void SetPhase(Phase next)
+    {
+        if (next == Phase.Combat && phase != Phase.Combat && playerCombat != null)
+            playerCombat.BlockAttackFromUiClick();
+        phase = next;
+        IsPlaying = next == Phase.Combat;
+        Time.timeScale = IsPlaying ? 1f : 0f;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        if (next == Phase.Upgrade)
         {
-            // 任何一只刷怪失败就结束本局并显示原因。
-            if (!TrySpawn(i))
+            if (upgradeMenu == null) upgradeMenu = UpgradeMenu.Create(ChooseUpgrade);
+            upgradeMenu.Show(waveIndex + 1, waves.Length, player);
+        }
+        else if (upgradeMenu != null) upgradeMenu.Hide();
+    }
+
+    private void Update()
+    {
+        if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+        {
+            if (phase == Phase.Combat) SetPhase(Phase.Paused);
+            else if (phase == Phase.Paused) SetPhase(Phase.Combat);
+        }
+    }
+
+    private void LateUpdate()
+    {
+        // Delay clearing until the end of the frame so player death takes precedence.
+        if (!clearPending || phase != Phase.Combat) return;
+        clearPending = false;
+        if (player == null || player.IsDead) { OnPlayerDeath(); return; }
+        if (spawning || alive.Count != 0) return;
+        foreach (Projectile projectile in FindObjectsByType<Projectile>(FindObjectsSortMode.None))
+            Destroy(projectile.gameObject);
+        if (waveIndex + 1 >= waves.Length) Finish("Victory!");
+        else
+        {
+            if (playerCombat != null) playerCombat.CancelAttackForUpgrade();
+            SetPhase(Phase.Upgrade);
+        }
+    }
+
+    private void BeginWave()
+    {
+        if (phase != Phase.Menu && phase != Phase.Upgrade) return;
+        SetPhase(Phase.Combat);
+        StartCoroutine(SpawnWave());
+    }
+
+    private System.Collections.IEnumerator SpawnWave()
+    {
+        spawning = true;
+        WaveDefinition wave = waves[waveIndex];
+        int melee = Mathf.Max(0, wave.melee);
+        int ranged = Mathf.Max(0, wave.ranged);
+        if (ranged > 0 && rangedEnemyPrefab == null)
+        {
+            spawning = false;
+            Finish("Configuration error: missing ranged enemy prefab.");
+            yield break;
+        }
+        int count = melee + ranged;
+        if (count == 0)
+        {
+            spawning = false;
+            Finish("Configuration error: empty wave.");
+            yield break;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (phase == Phase.Finished) { spawning = false; yield break; }
+            EnemyAI prefab = i < melee ? enemyPrefab : rangedEnemyPrefab;
+            if (!TrySpawn(i, prefab))
             {
                 spawning = false;
-                Finish("刷怪失败：没有找到可用出生位置，具体原因见 Console");
-                return;
+                Finish("Spawn failed. See Console for details.");
+                yield break;
             }
+            if (i + 1 < count && wave.spawnInterval > 0f)
+                yield return new WaitForSeconds(wave.spawnInterval);
         }
         spawning = false;
+        if (alive.Count == 0) clearPending = true;
     }
 
     // 找合法座位：可站导航地面、离玩家至少两单位、不挤占其他敌人。
-    private bool TrySpawn(int index)
+    private bool TrySpawn(int index, EnemyAI selectedPrefab)
     {
-        // index 从 0 开始，因此 enemyCount - 1 是本批最后一个生成名额。
-        EnemyAI selectedPrefab = rangedEnemyPrefab != null && index == enemyCount - 1 ? rangedEnemyPrefab : enemyPrefab;
         NavMeshAgent template = selectedPrefab.GetComponent<NavMeshAgent>();
         // 用敌人模板的导航类型和可走区域筛选。
         var filter = new NavMeshQueryFilter
@@ -154,21 +246,19 @@ public class WaveManager : MonoBehaviour
         if (!alive.Remove(enemy)) return;
         // 入场完成且名单清空才判胜，玩家死亡则判负。
         if (IsPlaying && !spawning && alive.Count == 0)
-        {
-            if (player == null || player.IsDead) OnPlayerDeath();
-            else Finish("胜利！");
-        }
+            clearPending = true;
     }
 
     // 玩家死亡进入统一失败结算。
-    private void OnPlayerDeath() => Finish("失败！");
+    private void OnPlayerDeath() => Finish("Defeat");
 
     // 终场哨只吹一次，停双方行动并显示结果。
     private void Finish(string message)
     {
         if (result != null) return;
         result = message;
-        IsPlaying = false;
+        SetPhase(Phase.Finished);
+        StopAllCoroutines();
         foreach (EnemyAI enemy in alive)
             if (enemy != null) enemy.StopCombat();
         if (player != null)
@@ -195,20 +285,52 @@ public class WaveManager : MonoBehaviour
         SceneManager.LoadScene(SceneManager.GetActiveScene().path);
     }
 
-    // Minimal clickable UI; works while paused without a Canvas/EventSystem.
-    // 时间暂停也能点击的临时结算牌。
+    private void ChooseUpgrade(int choice)
+    {
+        if (phase != Phase.Upgrade || player == null || player.IsDead) return;
+        if (choice == 1 && player.CurrentHealth >= player.MaxHealth) return;
+        if (choice == 0 && playerCombat != null) playerCombat.IncreaseAttackDamage(5);
+        else if (choice == 1) player.Heal(30);
+        else if (choice == 2 && playerCombat != null) playerCombat.ReduceSkillCooldown(0.15f);
+        else return;
+        waveIndex++;
+        BeginWave();
+    }
+
     private void OnGUI()
     {
-        if (result == null) return;
-        Rect panel = new Rect((Screen.width - 440f) / 2f, (Screen.height - 160f) / 2f, 440f, 160f);
-        GUI.Box(panel, "游戏结束");
-        GUI.Label(new Rect(panel.x + 20, panel.y + 40, 400, 45), result);
-        if (GUI.Button(new Rect(panel.x + 140, panel.y + 100, 160, 40), "重开 / Restart")) Restart();
+        const float width = 460f;
+        Rect box = new Rect((Screen.width - width) * 0.5f, (Screen.height - 260f) * 0.5f, width, 260f);
+        if (phase == Phase.Combat || phase == Phase.Paused)
+        {
+            string hp = player != null ? $"HP {player.CurrentHealth}/{player.MaxHealth}" : "HP 0";
+            GUI.Box(new Rect(16, 16, 310, 95), $"{hp}    Wave {waveIndex + 1}/{waves.Length}    Enemies {alive.Count}\n" +
+                $"Skill: {(playerCombat != null ? playerCombat.SkillCooldownRemaining : 0f):0.0}s    Dodge: {(playerMovement != null ? playerMovement.DodgeCooldownRemaining : 0f):0.0}s\nEsc: Pause");
+        }
+        if (phase == Phase.Combat || phase == Phase.Upgrade) return;
+        GUI.Box(box, phase == Phase.Menu ? "RELIC TRIAL" : phase == Phase.Upgrade ? "CHOOSE AN UPGRADE" : phase == Phase.Paused ? "PAUSED" : "GAME OVER");
+        if (phase == Phase.Menu)
+        {
+            GUI.Label(new Rect(box.x + 30, box.y + 45, 400, 55), "WASD Move   |   Left Mouse Attack\nSpace Dodge   |   Q Skill   |   Esc Pause");
+            if (GUI.Button(new Rect(box.x + 130, box.y + 140, 200, 45), "Start")) BeginWave();
+        }
+        else if (phase == Phase.Paused)
+        {
+            if (GUI.Button(new Rect(box.x + 130, box.y + 60, 200, 40), "Resume")) SetPhase(Phase.Combat);
+            if (GUI.Button(new Rect(box.x + 130, box.y + 115, 200, 40), "Restart")) Restart();
+            if (GUI.Button(new Rect(box.x + 130, box.y + 170, 200, 40), "Main menu")) Restart();
+        }
+        else
+        {
+            GUI.Label(new Rect(box.x + 30, box.y + 50, 400, 35), result ?? "");
+            if (GUI.Button(new Rect(box.x + 130, box.y + 120, 200, 45), "Restart")) Restart();
+        }
     }
 
     // 裁判离场取消死亡订阅。
     private void OnDestroy()
     {
         if (player != null) player.OnDeath.RemoveListener(OnPlayerDeath);
+        if (upgradeMenu != null) Destroy(upgradeMenu.gameObject);
     }
 }

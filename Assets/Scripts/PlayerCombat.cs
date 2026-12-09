@@ -26,12 +26,43 @@ public class PlayerCombat : MonoBehaviour
     private float _nextAttackTime;
     // 本次攻击锁定的保险到期时间，防止动画事件丢失后永久无法移动。
     private float _attackLockUntil;
+    // 从界面切回战斗时，等这次鼠标点击完全结束，避免同一次点击触发攻击。
+    private bool _waitingForUiClickRelease;
+    private int _uiTransitionFrame;
     // Q 技能参数：以玩家位置为中心的球形半径、单个敌人的伤害和冷却秒数。
     [SerializeField, Min(0.1f)] private float skillRadius = 3f;
     [SerializeField, Min(1)] private int skillDamage = 30;
     [SerializeField, Min(0f)] private float skillCooldown = 5f;
     // Q 技能使用独立冷却，不会占用普通攻击冷却。
     private float nextSkillTime;
+    public float SkillCooldownRemaining => Mathf.Max(0f, nextSkillTime - Time.time);
+    public void IncreaseAttackDamage(int amount) { if (amount > 0) attackDamage += amount; }
+    public void ReduceSkillCooldown(float fraction)
+    {
+        skillCooldown = Mathf.Max(1f, skillCooldown * (1f - Mathf.Clamp01(fraction)));
+    }
+
+    public void BlockAttackFromUiClick()
+    {
+        _waitingForUiClickRelease = true;
+        _uiTransitionFrame = Time.frameCount;
+    }
+
+    // 波次结束时取消尚未播放完的攻击；普通暂停不调用此方法。
+    public void CancelAttackForUpgrade()
+    {
+        if (_animator != null)
+        {
+            _animator.ResetTrigger("Attack");
+            // 仅在攻击状态或正在切换到攻击状态时强制返回待机。
+            AnimatorStateInfo current = _animator.GetCurrentAnimatorStateInfo(0);
+            bool attacking = current.IsName("Attack");
+            if (_animator.IsInTransition(0))
+                attacking |= _animator.GetNextAnimatorStateInfo(0).IsName("Attack");
+            if (attacking) _animator.Play("Idle", 0, 0f);
+        }
+        EndAttack();
+    }
 
     // 接收 Skill（Q）消息；只有按下且存活、未暂停、冷却结束时才释放。
     public void OnSkill(InputValue value)
@@ -97,7 +128,8 @@ public class PlayerCombat : MonoBehaviour
 
 
         if(_isAttacking)return;
-        if (!isActiveAndEnabled || !value.isPressed || Time.timeScale <= 0f)
+        if (!isActiveAndEnabled || !value.isPressed || Time.timeScale <= 0f ||
+            _waitingForUiClickRelease)
         {
             return;
         }
@@ -175,6 +207,12 @@ public class PlayerCombat : MonoBehaviour
     // 攻击锁定的超时兜底：动画事件缺失时也能恢复移动。
     private void Update()
     {
+        // 至少跨过一次输入更新，并等左键松开，才接受新的攻击点击。
+        if (_waitingForUiClickRelease && Time.frameCount > _uiTransitionFrame + 1 &&
+            (Mouse.current == null || !Mouse.current.leftButton.isPressed))
+        {
+            _waitingForUiClickRelease = false;
+        }
         if (_isAttacking && Time.time >= _attackLockUntil)
         {
             LogAttack("攻击锁定超时，强制解除");

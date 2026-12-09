@@ -57,6 +57,7 @@
     <Compile Include="Assets\Scripts\Death_disappear.cs" />
     <Compile Include="Assets\Scripts\EnemyAI.cs" />
     <Compile Include="Assets\Scripts\KnightAnimationEvents.cs" />
+    <Compile Include="Assets\Scripts\UpgradeMenu.cs" />
     <Compile Include="Assets\Scripts\RangedEnemyAI.cs" />
     <Compile Include="Assets\TutorialInfo\Readme.cs" />
     <Compile Include="Assets\Scripts\WaveManager.cs" />
