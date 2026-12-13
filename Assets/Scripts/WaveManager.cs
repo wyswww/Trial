@@ -38,6 +38,7 @@ public class WaveManager : MonoBehaviour
         new WaveDefinition { melee = 4, ranged = 2 }
     };
     private int waveIndex;
+   
     private bool clearPending;
     private PlayerCombat playerCombat;
     private PlayerCCMovement playerMovement;
@@ -48,6 +49,7 @@ public class WaveManager : MonoBehaviour
     public bool IsPlaying { get; private set; }
     // 直接从点名册读取存活人数。
     public int AliveCount => alive.Count;
+    
 
     // 检查配置、监听玩家死亡，然后进入菜单。
     private void Start()
@@ -91,11 +93,17 @@ public class WaveManager : MonoBehaviour
         }
     }
 
-    private void LateUpdate()
+   private void LateUpdate()
     {
         // Delay clearing until the end of the frame so player death takes precedence.
         if (!clearPending || phase != Phase.Combat) return;
-        clearPending = false;
+        if (playerCombat != null && playerCombat.IsAttacking)
+        {
+            Debug.Log("等待攻击结束再判定清场");
+      
+            clearPending = true;
+        }
+       else clearPending = false;
         if (player == null || player.IsDead) { OnPlayerDeath(); return; }
         if (spawning || alive.Count != 0) return;
         foreach (Projectile projectile in FindObjectsByType<Projectile>(FindObjectsSortMode.None))

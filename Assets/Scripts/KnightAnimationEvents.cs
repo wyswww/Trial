@@ -14,4 +14,9 @@ public class KnightAnimationEvents : MonoBehaviour
     {
         if (playerCombat != null) playerCombat.EndAttack();
     }
+    public void Attack_Hit()
+{
+    if (playerCombat != null)
+        playerCombat.ApplyAttackHit();
+}
 }

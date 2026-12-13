@@ -18,6 +18,7 @@ public class PlayerCombat : MonoBehaviour
     [SerializeField, Tooltip("临时记录攻击触发与命中数量，便于排查输入和攻击范围。")]
     private bool logAttacks = true;
     private bool _isAttacking;
+    private bool _attackHitApplied;
     private Animator _animator;
     private Health _health;
     private PlayerInput _input;
@@ -37,6 +38,33 @@ public class PlayerCombat : MonoBehaviour
     private float nextSkillTime;
     public float SkillCooldownRemaining => Mathf.Max(0f, nextSkillTime - Time.time);
     public void IncreaseAttackDamage(int amount) { if (amount > 0) attackDamage += amount; }
+    
+    public void ApplyAttackHit()
+    {
+        
+        if (!isActiveAndEnabled  || Time.timeScale <= 0f ||_attackHitApplied||
+            _health.IsDead || attackPoint == null||!_isAttacking) return;
+            _attackHitApplied = true;
+       Physics.SyncTransforms();
+        // 球形撒网，包含指定层的 Trigger，不检测挥刀轨迹。
+        Collider[] hits = Physics.OverlapSphere(attackPoint.position, attackRadius,
+            enemyLayers, QueryTriggerInteraction.Collide);
+        // 去重名单保证一只敌人多个碰撞体也只受伤一次。
+        var damaged = new HashSet<Health>();
+        foreach (Collider hit in hits)
+        {
+            // 从手脚等子物体向父层找血条，排除自己和尸体。
+            Health target = hit.GetComponentInParent<Health>();
+            if (target != null && target != _health && !target.IsDead && damaged.Add(target))
+            {
+                target.TakeDamage(attackDamage);
+            }
+        }
+        LogAttack($"攻击触发：检测到 {hits.Length} 个 Collider，命中 {damaged.Count} 个 Health 目标" +
+            (hits.Length == 0 ? "；请检查距离、朝向及 Enemy 层" : ""));
+    }
+    
+    
     public void ReduceSkillCooldown(float fraction)
     {
         skillCooldown = Mathf.Max(1f, skillCooldown * (1f - Mathf.Clamp01(fraction)));
@@ -151,6 +179,7 @@ public class PlayerCombat : MonoBehaviour
         // 先预约下次出手，挥空也消耗冷却。
         _nextAttackTime = Time.time + attackCooldown;
         _isAttacking = true;
+        _attackHitApplied = false;
         _attackLockUntil = Time.time + attackLockTimeout;
         // 通过死亡、攻击点和冷却检查后，才播放攻击动画。
         if (_animator != null)
@@ -161,23 +190,23 @@ public class PlayerCombat : MonoBehaviour
         // 用锁标志而不是 enabled=false，保证攻击期间输入仍被记录。
         _movement.FaceMoveDirection();
         _movement.IsAttackLocked = true;
-        Physics.SyncTransforms();
-        // 球形撒网，包含指定层的 Trigger，不检测挥刀轨迹。
-        Collider[] hits = Physics.OverlapSphere(attackPoint.position, attackRadius,
-            enemyLayers, QueryTriggerInteraction.Collide);
-        // 去重名单保证一只敌人多个碰撞体也只受伤一次。
-        var damaged = new HashSet<Health>();
-        foreach (Collider hit in hits)
-        {
-            // 从手脚等子物体向父层找血条，排除自己和尸体。
-            Health target = hit.GetComponentInParent<Health>();
-            if (target != null && target != _health && !target.IsDead && damaged.Add(target))
-            {
-                target.TakeDamage(attackDamage);
-            }
-        }
-        LogAttack($"攻击触发：检测到 {hits.Length} 个 Collider，命中 {damaged.Count} 个 Health 目标" +
-            (hits.Length == 0 ? "；请检查距离、朝向及 Enemy 层" : ""));
+        // Physics.SyncTransforms();
+        // // 球形撒网，包含指定层的 Trigger，不检测挥刀轨迹。
+        // Collider[] hits = Physics.OverlapSphere(attackPoint.position, attackRadius,
+        //     enemyLayers, QueryTriggerInteraction.Collide);
+        // // 去重名单保证一只敌人多个碰撞体也只受伤一次。
+        // var damaged = new HashSet<Health>();
+        // foreach (Collider hit in hits)
+        // {
+        //     // 从手脚等子物体向父层找血条，排除自己和尸体。
+        //     Health target = hit.GetComponentInParent<Health>();
+        //     if (target != null && target != _health && !target.IsDead && damaged.Add(target))
+        //     {
+        //         target.TakeDamage(attackDamage);
+        //     }
+        // }
+        // LogAttack($"攻击触发：检测到 {hits.Length} 个 Collider，命中 {damaged.Count} 个 Health 目标" +
+        //     (hits.Length == 0 ? "；请检查距离、朝向及 Enemy 层" : ""));
     }
 
     // 记录碰撞体数量和实际受伤人数，帮助排查挥空。
